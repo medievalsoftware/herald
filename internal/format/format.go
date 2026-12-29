@@ -42,9 +42,12 @@ func Clean(text string) string {
 			return ' '
 		case unicode.IsControl(r):
 			return -1
-		case r == 0x00AD:
-			// Soft hyphen. Some terminals draw it as "-" and some draw
-			// nothing, so its width cannot be known.
+		case r == 0x00AD, r == 0x200B, r == 0x2060, r == 0xFEFF, r == 0x180E:
+			// Soft hyphen, zero-width space, word joiner, byte order mark,
+			// and Mongolian vowel separator. They change nothing in a
+			// terminal, but some terminals draw each as one cell, so their
+			// width cannot be known. The joiners U+200C and U+200D stay,
+			// because emoji and several scripts need them.
 			return -1
 		case r >= 0x202A && r <= 0x202E, r >= 0x2066 && r <= 0x2069:
 			return -1

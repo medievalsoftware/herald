@@ -227,7 +227,29 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, tea.Batch(cmds...)
 }
 
+// noWrap turns automatic wrap off in the terminal (DECAWM).
+const noWrap = "\x1b[?7l"
+
+// View renders the screen with automatic wrap off.
+//
+// Terminals do not agree on the width of some text, such as Hindi, joined
+// emoji, and zero-width characters. When a terminal draws a row wider than
+// Herald counted, the row wraps and the screen scrolls under the renderer.
+// Old rows then stay on screen. With wrap off, the terminal cuts such a row
+// at the right edge and every other row stays in place.
+//
+// The sequence is part of the first row. macOS Terminal does not keep the
+// mode when it is set before the alternate screen opens, and the first row
+// is written again after each full repaint.
 func (m *model) View() string {
+	v := m.view()
+	if v == "" {
+		return ""
+	}
+	return noWrap + v
+}
+
+func (m *model) view() string {
 	if m.quitting {
 		return ""
 	}

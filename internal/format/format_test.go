@@ -20,6 +20,8 @@ func TestClean(t *testing.T) {
 		{"carriage return removed", "a\rb", "ab"},
 		{"line and paragraph separators become spaces", "a\u2028b\u2029c", "a b c"},
 		{"soft hyphen removed", "a\u00adb", "ab"},
+		{"invisible characters removed", "a\u200bb\u2060c\ufeffd\u180ee", "abcde"},
+		{"joiners kept", "a\u200cb\u200dc", "a\u200cb\u200dc"},
 		{"override removed", "invoice_\u202egpj.exe", "invoice_gpj.exe"},
 		{"embeddings removed", "a\u202ab\u202bc\u202cd\u202de", "abcde"},
 		{"isolates removed", "a\u2066b\u2067c\u2068d\u2069e", "abcde"},

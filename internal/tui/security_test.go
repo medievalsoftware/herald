@@ -192,3 +192,19 @@ func TestLinkHasNoDirectionOverride(t *testing.T) {
 		t.Error("the hyperlink does not point to the address as written")
 	}
 }
+
+// Every view starts with the sequence that turns automatic wrap off, so
+// that a row the terminal draws too wide cannot scroll the screen.
+func TestViewTurnsWrapOff(t *testing.T) {
+	m := newTestModel(t)
+	feed(t, m, ":me!u@h JOIN #c", ":bob!u@h PRIVMSG #c :hi")
+
+	views := map[string]string{"channel": m.View()}
+	m.Update(client.DisconnectedMsg{Err: errString("closed")})
+	views["overlay"] = m.View()
+	for name, view := range views {
+		if !strings.HasPrefix(view, noWrap) {
+			t.Errorf("%s view does not start with the wrap-off sequence", name)
+		}
+	}
+}
