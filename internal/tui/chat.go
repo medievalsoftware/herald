@@ -20,6 +20,13 @@ type chatLine struct {
 	system  bool   // true for join/part/quit/etc
 }
 
+// maxScrollback is the number of lines that a buffer keeps.
+//
+// A buffer without a limit grows for as long as the session runs, and each
+// new line renders the whole buffer again. A flood in one channel would then
+// cost memory and CPU without end.
+const maxScrollback = 10000
+
 type chatModel struct {
 	viewport        viewport.Model
 	messages        map[string][]chatLine // channel -> messages
@@ -51,6 +58,13 @@ func (m chatModel) View() string {
 	return chatStyle.Render(m.viewport.View())
 }
 
+// trim drops the oldest lines of a buffer that is above maxScrollback.
+func (m *chatModel) trim(channel string) {
+	if lines := m.messages[channel]; len(lines) > maxScrollback {
+		m.messages[channel] = lines[len(lines)-maxScrollback:]
+	}
+}
+
 // AddMessage appends a message to a channel buffer.
 func (m *chatModel) AddMessage(channel, nick, content, msgid string) {
 	m.messages[channel] = append(m.messages[channel], chatLine{
@@ -59,6 +73,7 @@ func (m *chatModel) AddMessage(channel, nick, content, msgid string) {
 		time:    time.Now(),
 		msgid:   msgid,
 	})
+	m.trim(channel)
 	if channel == m.active {
 		m.refreshViewport()
 	}
@@ -73,6 +88,7 @@ func (m *chatModel) AddAction(channel, nick, content, msgid string) {
 		msgid:   msgid,
 		action:  true,
 	})
+	m.trim(channel)
 	if channel == m.active {
 		m.refreshViewport()
 	}
@@ -85,6 +101,7 @@ func (m *chatModel) AddSystemMessage(channel, content string) {
 		time:    time.Now(),
 		system:  true,
 	})
+	m.trim(channel)
 	if channel == m.active {
 		m.refreshViewport()
 	}
@@ -93,6 +110,7 @@ func (m *chatModel) AddSystemMessage(channel, content string) {
 // PrependMessages inserts history messages at the beginning of a channel buffer.
 func (m *chatModel) PrependMessages(channel string, lines []chatLine) {
 	m.messages[channel] = append(lines, m.messages[channel]...)
+	m.trim(channel)
 	if channel == m.active {
 		m.refreshViewport()
 	}

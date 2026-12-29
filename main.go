@@ -4,11 +4,13 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"net"
 	"os"
 	"os/signal"
 	"syscall"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/medievalsoftware/herald/internal/client"
 	"github.com/medievalsoftware/herald/internal/config"
 	"github.com/medievalsoftware/herald/internal/proxy"
 	"github.com/medievalsoftware/herald/internal/tui"
@@ -66,6 +68,16 @@ func runConnect(args []string) error {
 	}
 	addr := fs.Arg(0)
 
+	// -pass '${IRC_PASS}' keeps the password out of the process list, which
+	// every local user can read. A literal password on the command line is not.
+	password, err := tui.ExpandEnv(*pass)
+	if err != nil {
+		return fmt.Errorf("-pass: %w", err)
+	}
+	if password != "" && !client.PrivateTransport(addr) {
+		return fmt.Errorf("-pass: %s is not encrypted, and the password would be readable on the network; use wss://", addr)
+	}
+
 	cfg, err := config.Load()
 	if err != nil {
 		return fmt.Errorf("loading config: %w", err)
@@ -77,7 +89,7 @@ func runConnect(args []string) error {
 		theme = config.DefaultTheme()
 	}
 	tui.ApplyTheme(theme)
-	m := tui.New(addr, *nick, *pass, cfg)
+	m := tui.New(addr, *nick, password, cfg)
 	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion())
 	m.SetProgram(p)
 
@@ -111,6 +123,15 @@ func runProxy(args []string) error {
 		<-sig
 		cancel()
 	}()
+
+	// The proxy has no access control. Each client that can reach the listen
+	// address gets a connection to the server from this machine.
+	if host, _, err := net.SplitHostPort(*listen); err == nil && !client.LoopbackHost(host) {
+		fmt.Fprintf(os.Stderr, "herald: warning: %s accepts connections from other machines, and the proxy does not authenticate them\n", *listen)
+	}
+	if !client.PrivateTransport(addr) {
+		fmt.Fprintf(os.Stderr, "herald: warning: %s is not encrypted, and each password that a client sends would be readable on the network\n", addr)
+	}
 
 	fmt.Printf("Herald proxy: %s -> %s\n", *listen, addr)
 	return proxy.Run(ctx, *listen, addr)

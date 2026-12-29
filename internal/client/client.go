@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"net"
+	"net/url"
 	"strings"
 	"sync"
 
@@ -260,8 +262,40 @@ func (c *Client) readMessage(ctx context.Context) (ircmsg.Message, error) {
 	return msg, nil
 }
 
+// LoopbackHost reports whether host names this machine.
+func LoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// PrivateTransport reports whether a password is safe on the connection to
+// addr: the connection uses TLS, or it stays on this machine. On any other
+// connection, everyone on the network path can read the password.
+func PrivateTransport(addr string) bool {
+	u, err := url.Parse(addr)
+	if err != nil {
+		return false
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "wss", "https":
+		return true
+	case "ws", "http":
+		return LoopbackHost(u.Hostname())
+	}
+	return false
+}
+
 // Send writes a raw IRC line to the WebSocket.
+//
+// A line break inside the line is refused. A server that splits a frame on
+// line breaks would run the text after the break as a second command.
 func (c *Client) Send(ctx context.Context, line string) error {
+	if strings.ContainsAny(line, "\r\n\x00") {
+		return fmt.Errorf("the line contains a line break or a NUL character")
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.conn == nil {

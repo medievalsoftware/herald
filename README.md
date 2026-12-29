@@ -38,7 +38,9 @@ Herald supports two authentication methods, chosen automatically:
 1. **SASL PLAIN** — If the server advertises the `sasl` capability, Herald authenticates during capability negotiation using SASL PLAIN (base64-encoded credentials).
 2. **PASS fallback** — If SASL is unavailable, the password is sent via the `PASS` command during registration.
 
-Pass the password with `-pass` or use environment variable expansion: `-pass '${IRC_PASS}'`.
+Pass the password as a reference to an environment variable: `-pass '${IRC_PASS}'`. Use single quotes, so that Herald expands the variable and not the shell. A literal password on the command line is visible to every local user in the process list.
+
+Herald refuses to send a password over `ws://`, unless the server is on this machine. This applies to `-pass` and to `${VAR}` expansion. Use `wss://`.
 
 ## IRC Capabilities
 
@@ -154,13 +156,19 @@ Entered with `"` prefix in raw mode. The palette shows parameter syntax for each
 
 ## Environment Variable Expansion
 
-All input modes support `${VAR}` expansion before sending. This is useful for passwords and secrets:
+Herald expands `${VAR}` only where a password belongs:
+
+- The `-pass` flag.
+- `OPER`, in command mode or raw mode.
+- The service commands (`NS`, `CS`, `NICKSERV`, and so on), in command mode or raw mode.
 
 ```
 " OPER dane ${IRC_PASS}
 ```
 
-Only the `${VAR}` form is expanded; bare `$VAR` is left as-is. Missing variables expand to empty string.
+Those lines go to the server or to a service, and no other user sees them. Herald sends every other line as typed. Chat messages, `:msg`, `:me`, `:topic`, and a raw `PRIVMSG` are never expanded, because the value would be visible to other users.
+
+Only the `${VAR}` form is expanded; bare `$VAR` is left as-is. If a variable is not set, Herald shows an error and does not send the line.
 
 ## Configuration
 

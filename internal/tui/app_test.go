@@ -31,7 +31,7 @@ func TestFormatTrailingArg(t *testing.T) {
 	}
 }
 
-func TestExpandEnvBraces(t *testing.T) {
+func TestExpandEnv(t *testing.T) {
 	t.Setenv("FOO", "bar")
 	t.Setenv("IRC_PASS", "secret123")
 	t.Setenv("EMPTY", "")
@@ -41,28 +41,71 @@ func TestExpandEnvBraces(t *testing.T) {
 		input string
 		want  string
 	}{
+		{"no vars", "hello world", "hello world"},
 		{"simple", "hello ${FOO} world", "hello bar world"},
 		{"bare dollar ignored", "hello $FOO world", "hello $FOO world"},
 		{"multiple vars", "${FOO} and ${IRC_PASS}", "bar and secret123"},
-		{"no vars", "plain text", "plain text"},
 		{"adjacent to text", "pre${FOO}post", "prebarpost"},
-		{"missing var expands to empty", "hello ${NONEXISTENT} world", "hello  world"},
 		{"empty var value", "hello ${EMPTY} world", "hello  world"},
 		{"unclosed brace", "hello ${FOO world", "hello ${FOO world"},
-		{"dollar alone", "costs $5", "costs $5"},
-		{"dollar brace no name", "hello ${} world", "hello  world"},
 		{"nested dollar signs", "$$${FOO}", "$$bar"},
-		{"command at start", "OPER dane ${IRC_PASS}", "OPER dane secret123"},
 		{"only var", "${FOO}", "bar"},
-		{"empty input", "", ""},
 	}
-
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := expandEnvBraces(tt.input)
+			got, err := ExpandEnv(tt.input)
+			if err != nil {
+				t.Fatalf("ExpandEnv(%q) failed: %v", tt.input, err)
+			}
 			if got != tt.want {
-				t.Errorf("expandEnvBraces(%q) = %q, want %q", tt.input, got, tt.want)
+				t.Errorf("ExpandEnv(%q) = %q, want %q", tt.input, got, tt.want)
 			}
 		})
+	}
+
+	for _, input := range []string{"hello ${HERALD_TEST_NOT_SET} world", "hello ${} world"} {
+		if got, err := ExpandEnv(input); err == nil {
+			t.Errorf("ExpandEnv(%q) = %q, want an error for the variable that is not set", input, got)
+		}
+	}
+}
+
+func TestExpandSecrets(t *testing.T) {
+	t.Setenv("IRC_PASS", "secret123")
+
+	tests := []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{"oper", "OPER dane ${IRC_PASS}", "OPER dane secret123"},
+		{"oper lowercase", "oper dane ${IRC_PASS}", "oper dane secret123"},
+		{"service alias", "NS IDENTIFY ${IRC_PASS}", "NS IDENTIFY secret123"},
+		{"service name", "nickserv identify ${IRC_PASS}", "nickserv identify secret123"},
+		// Every line below is visible to other users, so the text stays as typed.
+		{"raw privmsg", "PRIVMSG #chan :use ${IRC_PASS}", "PRIVMSG #chan :use ${IRC_PASS}"},
+		{"raw notice", "NOTICE bob :${IRC_PASS}", "NOTICE bob :${IRC_PASS}"},
+		{"msg command", "msg bob ${IRC_PASS}", "msg bob ${IRC_PASS}"},
+		{"me command", "me waves ${IRC_PASS}", "me waves ${IRC_PASS}"},
+		{"topic command", "topic ${IRC_PASS}", "topic ${IRC_PASS}"},
+		{"quit reason", "quit ${IRC_PASS}", "quit ${IRC_PASS}"},
+		{"tagged line", "@+draft/reply=x PRIVMSG #chan :${IRC_PASS}", "@+draft/reply=x PRIVMSG #chan :${IRC_PASS}"},
+		{"not set, not expanded", "msg bob ${HERALD_TEST_NOT_SET}", "msg bob ${HERALD_TEST_NOT_SET}"},
+		{"empty", "", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := expandSecrets(tt.input)
+			if err != nil {
+				t.Fatalf("expandSecrets(%q) failed: %v", tt.input, err)
+			}
+			if got != tt.want {
+				t.Errorf("expandSecrets(%q) = %q, want %q", tt.input, got, tt.want)
+			}
+		})
+	}
+
+	if got, err := expandSecrets("OPER dane ${HERALD_TEST_NOT_SET}"); err == nil {
+		t.Errorf("expandSecrets sent %q, want an error for the variable that is not set", got)
 	}
 }

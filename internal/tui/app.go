@@ -165,7 +165,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleIRC(msg)
 
 	case client.ErrorMsg:
-		m.chat.AddSystemMessage(serverBuffer, "Error: "+msg.Err.Error())
+		m.chat.AddSystemMessage(serverBuffer, "Error: "+format.Clean(msg.Err.Error()))
 		return m, nil
 
 	case client.DisconnectedMsg:
@@ -174,8 +174,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		detail := "Disconnected"
 		if msg.Err != nil {
-			detail += ": " + msg.Err.Error()
-			m.disconnectErr = msg.Err.Error()
+			// The close reason comes from the server.
+			m.disconnectErr = format.Clean(msg.Err.Error())
+			detail += ": " + m.disconnectErr
 		} else {
 			m.disconnectErr = "connection lost"
 		}
@@ -195,10 +196,10 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case reconnectResultMsg:
 		if msg.err != nil {
-			m.disconnectErr = msg.err.Error()
+			m.disconnectErr = format.Clean(msg.err.Error())
 			m.backoff = min(m.backoff*2, maxBackoff)
 			m.connState = stateDisconnected
-			m.chat.AddSystemMessage(serverBuffer, "Reconnect failed: "+msg.err.Error())
+			m.chat.AddSystemMessage(serverBuffer, "Reconnect failed: "+m.disconnectErr)
 			return m, m.scheduleReconnect()
 		}
 		// ConnectedMsg will arrive from the client.
@@ -320,15 +321,21 @@ func (m *model) switchChannel(name string) {
 }
 
 // send is a fire-and-forget IRC send; errors are non-fatal in the TUI context.
-// Blocks sends when not connected, with user feedback.
-func (m *model) send(line string) {
+// Blocks sends when not connected, with user feedback. It reports whether
+// the line was sent, so that a caller does not echo a line that was not.
+func (m *model) send(line string) bool {
 	if m.connState != stateConnected {
 		m.chat.AddSystemMessage(m.channels.Active(), "Not connected")
-		return
+		return false
 	}
-	if m.client != nil {
-		_ = m.client.Send(context.Background(), line)
+	if m.client == nil {
+		return false
 	}
+	if err := m.client.Send(context.Background(), line); err != nil {
+		m.chat.AddSystemMessage(m.channels.Active(), "Not sent: "+format.Clean(err.Error()))
+		return false
+	}
+	return true
 }
 
 // scheduleReconnect sets stateWaiting and returns cmds for the backoff timer and countdown.
@@ -934,17 +941,27 @@ func (m *model) handleInput() (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
-	text = expandEnvBraces(text)
-
-	switch mode {
-	case modeCommand:
-		return m.handleCommand(text)
-	case modeRaw:
-		m.sendRawWithNotify(text)
-		return m, nil
-	default:
+	// Chat text is never expanded. A message that holds ${VAR} would send
+	// the value of that variable to the channel.
+	if mode == modeChat {
 		return m.sendChat(text)
 	}
+
+	expanded, err := expandSecrets(text)
+	if err != nil {
+		m.chat.AddSystemMessage(m.channels.Active(), "Not sent: "+err.Error())
+		return m, nil
+	}
+	if expanded != text && !client.PrivateTransport(m.addr) {
+		m.chat.AddSystemMessage(m.channels.Active(), "Not sent: the connection is not encrypted, and the password would be readable on the network")
+		return m, nil
+	}
+	text = expanded
+	if mode == modeCommand {
+		return m.handleCommand(text)
+	}
+	m.sendRawWithNotify(text)
+	return m, nil
 }
 
 func (m *model) sendChat(text string) (tea.Model, tea.Cmd) {
@@ -1011,7 +1028,9 @@ func (m *model) handleCommand(text string) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		target := msgParts[0]
-		m.send("PRIVMSG " + target + " :" + msgParts[1])
+		if !m.send("PRIVMSG " + target + " :" + msgParts[1]) {
+			return m, nil
+		}
 		m.channels.Add(target)
 		m.switchChannel(m.channels.SetActive(target))
 		m.chat.AddMessage(target, m.nick, msgParts[1], "")
@@ -1029,7 +1048,9 @@ func (m *model) handleCommand(text string) (tea.Model, tea.Cmd) {
 		if target == serverBuffer {
 			return m, nil
 		}
-		m.send("PRIVMSG " + target + " :\x01ACTION " + args + "\x01")
+		if !m.send("PRIVMSG " + target + " :\x01ACTION " + args + "\x01") {
+			return m, nil
+		}
 		m.chat.AddAction(target, m.nick, args, "")
 
 	case "NICK":
@@ -1162,7 +1183,45 @@ func (m *model) applySetting(key string) {
 	}
 }
 
+// cleanIRC removes formatting codes and control characters from every part
+// of a message from the server.
+//
+// It runs before any handler, so that a new handler cannot print raw text
+// from the server by mistake. See format.Clean for the reason.
+func cleanIRC(msg client.IRCMsg) client.IRCMsg {
+	msg.Source = format.Clean(msg.Source)
+	msg.Command = format.Clean(msg.Command)
+	params := make([]string, len(msg.Params))
+	for i, p := range msg.Params {
+		params[i] = cleanParam(p)
+	}
+	msg.Params = params
+	for name, value := range msg.AllTags() {
+		if clean := format.Clean(value); clean != value {
+			msg.SetTag(name, clean)
+		}
+	}
+	return msg
+}
+
+// cleanParam cleans one parameter. CTCP frames a message in \x01 bytes, and
+// the handlers find an ACTION by that frame, so the frame is kept.
+func cleanParam(p string) string {
+	body, ok := strings.CutPrefix(p, "\x01")
+	if !ok {
+		return format.Strip(p)
+	}
+	body, closed := strings.CutSuffix(body, "\x01")
+	out := "\x01" + format.Strip(body)
+	if closed {
+		out += "\x01"
+	}
+	return out
+}
+
 func (m *model) handleIRC(msg client.IRCMsg) (tea.Model, tea.Cmd) {
+	msg = cleanIRC(msg)
+
 	// Accumulate messages that belong to an in-progress batch.
 	if ok, batchTag := msg.GetTag("batch"); ok {
 		if batch, exists := m.batches[batchTag]; exists {
@@ -1623,22 +1682,46 @@ func parseNick(prefix string) string {
 	return prefix
 }
 
-// expandEnvBraces replaces ${VAR} with the environment variable value.
+// expandSecrets expands ${VAR} in a command that carries a password: OPER
+// and the service commands (NS, CS, and so on).
+//
+// Those lines go to the server or to a service, and no other user sees
+// them. Every other line is returned as is. Expansion in a line that other
+// users can read, such as PRIVMSG or TOPIC, would publish the value.
+func expandSecrets(line string) (string, error) {
+	fields := strings.Fields(line)
+	if len(fields) == 0 {
+		return line, nil
+	}
+	if _, service := isServiceCommand(fields[0]); !service && !strings.EqualFold(fields[0], "OPER") {
+		return line, nil
+	}
+	return ExpandEnv(line)
+}
+
+// ExpandEnv replaces ${VAR} with the value of the environment variable.
 // Only the braced form is expanded; bare $VAR is left as-is.
-func expandEnvBraces(s string) string {
+//
+// A variable that is not set is an error. An empty value in its place would
+// send the command without the password, and the cause would not be visible.
+func ExpandEnv(s string) (string, error) {
 	var b strings.Builder
 	for i := 0; i < len(s); i++ {
 		if i+2 < len(s) && s[i] == '$' && s[i+1] == '{' {
 			if end := strings.IndexByte(s[i+2:], '}'); end >= 0 {
 				key := s[i+2 : i+2+end]
-				b.WriteString(os.Getenv(key))
+				val, ok := os.LookupEnv(key)
+				if !ok {
+					return "", fmt.Errorf("the environment variable %q is not set", key)
+				}
+				b.WriteString(val)
 				i += 2 + end // skip past '}'
 				continue
 			}
 		}
 		b.WriteByte(s[i])
 	}
-	return b.String()
+	return b.String(), nil
 }
 
 func isChannel(s string) bool {

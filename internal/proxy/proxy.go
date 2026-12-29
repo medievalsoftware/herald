@@ -8,6 +8,7 @@ import (
 	"net"
 
 	"github.com/coder/websocket"
+	"github.com/medievalsoftware/herald/internal/format"
 )
 
 // Run starts a TCP listener that bridges connections to the WebSocket IRC server.
@@ -46,7 +47,7 @@ func handleConn(ctx context.Context, tcpConn net.Conn, wsAddr string) {
 
 	wsConn, _, err := websocket.Dial(ctx, wsAddr, nil)
 	if err != nil {
-		log.Printf("proxy: dial %s: %v", wsAddr, err)
+		log.Printf("proxy: dial %s: %s", wsAddr, format.Clean(err.Error()))
 		return
 	}
 	defer func() { _ = wsConn.CloseNow() }()
@@ -61,7 +62,7 @@ func handleConn(ctx context.Context, tcpConn net.Conn, wsAddr string) {
 			line := scanner.Text()
 			if err := wsConn.Write(ctx, websocket.MessageText, []byte(line)); err != nil {
 				if ctx.Err() == nil {
-					log.Printf("proxy: ws write error: %v", err)
+					log.Printf("proxy: ws write error: %s", format.Clean(err.Error()))
 				}
 				return
 			}
@@ -76,7 +77,8 @@ func handleConn(ctx context.Context, tcpConn net.Conn, wsAddr string) {
 		_, data, err := wsConn.Read(ctx)
 		if err != nil {
 			if ctx.Err() == nil {
-				log.Printf("proxy: ws read error: %v", err)
+				// The close reason comes from the server, and the log goes to the terminal.
+				log.Printf("proxy: ws read error: %s", format.Clean(err.Error()))
 			}
 			return
 		}

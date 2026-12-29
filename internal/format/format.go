@@ -1,6 +1,9 @@
 package format
 
 import (
+	"strings"
+	"unicode"
+
 	"github.com/charmbracelet/lipgloss"
 	"github.com/ergochat/irc-go/ircfmt"
 )
@@ -9,12 +12,39 @@ import (
 // For now, strips formatting and returns plain text. Full color support
 // can be layered in later by parsing control codes directly.
 func IRCToStyled(text string) string {
-	return ircfmt.Strip(text)
+	return Strip(text)
 }
 
-// Strip removes all IRC formatting codes from text.
+// Strip removes all IRC formatting codes and control characters from text.
 func Strip(text string) string {
-	return ircfmt.Strip(text)
+	return Clean(ircfmt.Strip(text))
+}
+
+// Clean removes control characters from text that Herald did not write.
+//
+// The terminal acts on escape sequences in anything Herald prints. Without
+// this filter, a message from any user can write to the clipboard, change
+// the window title, or redraw the screen. An invalid byte becomes U+FFFD,
+// because some terminals read the bytes 0x80 to 0x9F as control codes.
+//
+// Clean also removes the characters that force a display order: the
+// embeddings and overrides (U+202A to U+202E) and the isolates (U+2066 to
+// U+2069). With an override, a link to "gpj.exe" reads as "exe.jpg" in any
+// program that reorders text, such as the link tooltip of the terminal.
+// The direction marks (U+200E, U+200F, U+061C) cannot reorder text, and
+// right-to-left scripts use them, so they stay.
+func Clean(text string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == '\t' || r == '\n':
+			return ' '
+		case unicode.IsControl(r):
+			return -1
+		case r >= 0x202A && r <= 0x202E, r >= 0x2066 && r <= 0x2069:
+			return -1
+		}
+		return r
+	}, text)
 }
 
 // nickStyles holds pre-computed styles for nick coloring.
