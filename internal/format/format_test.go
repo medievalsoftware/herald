@@ -18,6 +18,8 @@ func TestClean(t *testing.T) {
 		{"invalid byte replaced", "a\x9bb", "a\ufffdb"},
 		{"tab and newline become spaces", "a\tb\nc", "a b c"},
 		{"carriage return removed", "a\rb", "ab"},
+		{"line and paragraph separators become spaces", "a\u2028b\u2029c", "a b c"},
+		{"soft hyphen removed", "a\u00adb", "ab"},
 		{"override removed", "invoice_\u202egpj.exe", "invoice_gpj.exe"},
 		{"embeddings removed", "a\u202ab\u202bc\u202cd\u202de", "abcde"},
 		{"isolates removed", "a\u2066b\u2067c\u2068d\u2069e", "abcde"},

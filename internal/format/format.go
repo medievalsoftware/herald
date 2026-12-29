@@ -36,9 +36,15 @@ func Strip(text string) string {
 func Clean(text string) string {
 	return strings.Map(func(r rune) rune {
 		switch {
-		case r == '\t' || r == '\n':
+		case r == '\t' || r == '\n', r == 0x2028 || r == 0x2029:
+			// The line and paragraph separators are not control characters
+			// in Unicode, but a terminal draws them as a space.
 			return ' '
 		case unicode.IsControl(r):
+			return -1
+		case r == 0x00AD:
+			// Soft hyphen. Some terminals draw it as "-" and some draw
+			// nothing, so its width cannot be known.
 			return -1
 		case r >= 0x202A && r <= 0x202E, r >= 0x2066 && r <= 0x2069:
 			return -1

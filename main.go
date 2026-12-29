@@ -93,6 +93,15 @@ func runConnect(args []string) error {
 	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion())
 	m.SetProgram(p)
 
+	// Terminals do not agree on the width of some text, such as Hindi, joined
+	// emoji, and soft hyphens. When a terminal draws a row wider than Herald
+	// counted, the row wraps and the screen scrolls under the renderer. Old
+	// rows then stay on screen, and the layout stays broken until a resize.
+	// With automatic wrap off, the terminal cuts such a row at the right edge
+	// and every other row stays in place.
+	fmt.Print("\x1b[?7l")
+	defer fmt.Print("\x1b[?7h")
+
 	_, err = p.Run()
 	return err
 }
